@@ -64,7 +64,8 @@ Expected:
 
 ```text
 super: 11811160064
-userdata: 250170277888
+userdata: 250170277888   (256 GiB UFS)
+userdata: 514696642560   (512 GiB UFS)
 ```
 
 ## 6. Format Data

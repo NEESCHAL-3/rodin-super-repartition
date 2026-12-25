@@ -52,6 +52,22 @@ The block `ffu` through `blackbox` moves forward exactly `2,359,296` 4K LBAs = `
 
 `super` keeps its original start. `flashinfo` does not move. Only the start of `userdata` changes, therefore Format Data is mandatory.
 
+## 512 GiB UFS variant
+
+- Disk size: `529,010,786,304` bytes
+- GPT LBAs: `129,153,024`
+- Backup GPT entries: LBA `129,153,016`, 3 sectors
+- Backup GPT header: LBA `129,153,023`
+
+`super` (#83) through `blackbox` (#91) use exactly the LBAs listed above, in both the stock and the 20 GiB layout. Only the tail differs:
+
+| # | Partition | Stock | 20 GiB development | Size (stock / development) |
+|---:|---|---|---|---|
+| 92 | userdata | 3490560 – 129148919 | 5849856 – 129148919 | 514,696,642,560 / 505,032,966,144 bytes |
+| 93 | flashinfo | 129148920 – 129153015 | 129148920 – 129153015 | 16 MiB |
+
+The recovery helper selects this geometry from the `/dev/block/sdc` size and refuses any other size. `tools/make_gpt.py` derives it from the backup GPT header in `sdc-last-4MiB.bin` and likewise refuses unsupported disk sizes.
+
 ## Why partitions 84-91 move
 
 They physically sit between stock `super` and `userdata`. Extending `super` in place would overlap them. The safe layout copies them forward by exactly 9 GiB, verifies the copies, and only then switches GPT.

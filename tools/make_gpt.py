@@ -18,12 +18,23 @@ def header(buf:bytes, off:int, ss:int)->dict:
     if crc32(bytes(t))!=hcrc: raise SystemExit(f"Header CRC mismatch at LBA {cur}")
     return dict(off=off,hsz=hsz,cur=cur,bak=bak,first=first,last=last,guid=guid,ent=ent,n=n,esz=esz,ecrc=ecrc)
 
-def find_backup(tail:bytes, base:int, ss:int)->dict:
+# Supported rodin UFS capacities (4 KiB LBAs). super (#83) through blackbox (#91)
+# are identical on both; the disk tail (backup GPT, userdata end, flashinfo) is derived.
+SUPPORTED_DISK_LBAS=(64_571_392, 129_153_024)
+FLASHINFO_LBAS=4096
+
+def find_backup(tail:bytes, ss:int)->dict:
+    found=[]
     for off in range(0,len(tail)-ss+1,ss):
         if tail[off:off+8]==SIG:
             h=header(tail,off,ss)
-            if h['cur']==base+off//ss: return h
-    raise SystemExit('Backup GPT header not found')
+            if h['bak']==1 and h['cur']>1: found.append((off,h))
+    if len(found)!=1: raise SystemExit('Backup GPT header not found')
+    off,h=found[0]
+    disk=h['cur']+1
+    if disk not in SUPPORTED_DISK_LBAS: raise SystemExit(f'REFUSING: unsupported rodin disk size ({disk} LBAs)')
+    if h['cur']!=(disk-len(tail)//ss)+off//ss: raise SystemExit('Backup GPT header position mismatch')
+    return h
 
 def entries(buf:bytes,h:dict,base:int,ss:int):
     exact=h['n']*h['esz']; sectors=(exact+ss-1)//ss; off=(h['ent']-base)*ss
@@ -73,7 +84,16 @@ def main():
     ap=argparse.ArgumentParser(); ap.add_argument('--profile',type=Path,required=True); ap.add_argument('--backup-dir',type=Path,required=True); ap.add_argument('--out',type=Path,required=True); a=ap.parse_args()
     p=json.loads(a.profile.read_text()); ss=p['sector_size']; disk=p['disk_lbas']; g=p['gpt']
     first=(a.backup_dir/'sdc-first-4MiB.bin').read_bytes(); tail=(a.backup_dir/'sdc-last-4MiB.bin').read_bytes()
-    ph=header(first,ss,ss); base=disk-len(tail)//ss; bh=find_backup(tail,base,ss)
+    ph=header(first,ss,ss); bh=find_backup(tail,ss); disk=bh['cur']+1; base=disk-len(tail)//ss
+    # Derive the disk tail from the backup GPT header instead of assuming the 256 GiB profile.
+    g=dict(g,backup_entries_lba=disk-8,backup_header_lba=disk-1)
+    if bh['last']!=disk-9: raise SystemExit('REFUSING: unexpected last usable LBA')
+    fi_end=bh['last']; fi_start=fi_end-FLASHINFO_LBAS+1; ud_end=fi_start-1
+    parts=p['partitions']
+    parts['userdata']['stock'][1]=ud_end; parts['userdata']['development'][1]=ud_end
+    parts['flashinfo']['stock']=[fi_start,fi_end]; parts['flashinfo']['development']=[fi_start,fi_end]
+    p['stock']['userdata_bytes']=(ud_end-parts['userdata']['stock'][0]+1)*ss
+    p['development']['userdata_bytes']=(ud_end-parts['userdata']['development'][0]+1)*ss
     expected=[(ph['cur'],g['primary_header_lba']),(ph['ent'],g['primary_entries_lba']),(bh['ent'],g['backup_entries_lba']),(bh['cur'],g['backup_header_lba']),(ph['n'],g['num_entries']),(ph['esz'],g['entry_size'])]
     if any(x!=y for x,y in expected): raise SystemExit('REFUSING: GPT geometry differs from validated rodin profile')
     if ph['bak']!=bh['cur'] or bh['bak']!=ph['cur'] or ph['guid']!=bh['guid']: raise SystemExit('Primary/backup GPT mismatch')

@@ -32,9 +32,10 @@ done
 cat <<'TXT'
 
 Expected stock core sizes:
-  /dev/block/sdc              264484421632
-  super                        11811160064
-  userdata                    250170277888
+                        256 GiB UFS     512 GiB UFS
+  /dev/block/sdc         264484421632    529010786304
+  super                   11811160064     11811160064
+  userdata               250170277888    514696642560
 
 Do not continue if device/storage geometry differs from profiles/rodin.json.
 TXT
