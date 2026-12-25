@@ -24,6 +24,24 @@ The physical repartition, moved-partition readback, GPT CRCs, recovery reboot, n
 
 See [`docs/TESTED.md`](docs/TESTED.md) for the exact validation record.
 
+### 512 GiB UFS variant
+
+The values above are for the 256 GiB UFS. On the 512 GiB UFS variant, `super` (#83) through `blackbox` (#91) use the same LBAs; only the disk tail differs (backup GPT location, `userdata` end and `flashinfo`):
+
+```text
+/dev/block/sdc = 529,010,786,304 bytes
+
+Factory:
+super    = 11,811,160,064 bytes = 11 GiB
+userdata = 514,696,642,560 bytes
+
+Development:
+super    = 21,474,836,480 bytes = 20 GiB
+userdata = 505,032,966,144 bytes
+```
+
+The recovery helper and `tools/make_gpt.py` detect the disk size and derive the tail geometry, so the same workflow applies to both variants.
+
 ---
 
 ## Read this first
@@ -91,9 +109,10 @@ scripts/00-preflight.sh
 Expected core sizes:
 
 ```text
-/dev/block/sdc                 264484421632
-/dev/block/by-name/super        11811160064
-/dev/block/by-name/userdata    250170277888
+                        256 GiB UFS     512 GiB UFS
+/dev/block/sdc         264484421632    529010786304
+/dev/block/by-name/super 11811160064    11811160064
+/dev/block/by-name/userdata 250170277888 514696642560
 ```
 
 Also compare the partition starts/sizes with `profiles/rodin.json`.
@@ -232,7 +251,8 @@ The critical values are:
 
 ```text
 super    : 21474836480
-userdata : 240506601472
+userdata : 240506601472   (256 GiB UFS)
+userdata : 505032966144   (512 GiB UFS)
 ```
 
 Manual check:

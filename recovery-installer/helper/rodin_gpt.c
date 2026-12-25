@@ -21,16 +21,24 @@ typedef unsigned long usize;
 #define SEEK_END    2
 
 #define SS 4096ULL
-#define DISK_BYTES 264484421632ULL
-#define DISK_LBAS  64571392ULL
+/* Supported rodin UFS capacities. Everything from super (#83) through
+ * blackbox (#91) is identical on both; only the disk tail differs:
+ * backup GPT location, userdata (#92) end and flashinfo (#93). */
+#define DISK_BYTES_256G 264484421632ULL
+#define DISK_LBAS_256G  64571392ULL
+#define DISK_BYTES_512G 529010786304ULL
+#define DISK_LBAS_512G  129153024ULL
+#define FLASHINFO_LBAS  4096ULL
 #define GPT_ENTRIES 93
 #define GPT_ENTRY_SIZE 128
 #define GPT_EXACT_BYTES (GPT_ENTRIES * GPT_ENTRY_SIZE)
 #define GPT_TABLE_BYTES (3 * 4096)
 #define PRIMARY_HEADER_LBA 1ULL
 #define PRIMARY_ENTRIES_LBA 2ULL
-#define BACKUP_ENTRIES_LBA 64571384ULL
-#define BACKUP_HEADER_LBA 64571391ULL
+
+/* Derived from the detected disk size in open_disk(). */
+static u64 backup_entries_lba;
+static u64 backup_header_lba;
 
 static long sc1(long n, long a) {
     register long x8 __asm__("x8") = n;
@@ -107,7 +115,7 @@ static int write_exact(int fd, const void *buf_, usize n, u64 off) {
 }
 
 struct partdef { const char *name; int index; u64 stock_s, stock_e, dev_s, dev_e; u64 bytes; };
-static const struct partdef parts[] = {
+static struct partdef parts[] = {
     {"super",83,524288,3407871,524288,5767167,0},
     {"ffu",84,3407872,3409919,5767168,5769215,8ULL*1024*1024},
     {"mem",85,3409920,3410943,5769216,5770239,4ULL*1024*1024},
@@ -166,9 +174,9 @@ static void validate_header(const u8 *h, u64 expected_cur, u64 expected_bak, u64
 }
 
 static void load_copy(int fd, struct gptcopy *g, int backup) {
-    u64 hlba=backup?BACKUP_HEADER_LBA:PRIMARY_HEADER_LBA;
-    u64 elba=backup?BACKUP_ENTRIES_LBA:PRIMARY_ENTRIES_LBA;
-    u64 bak=backup?PRIMARY_HEADER_LBA:BACKUP_HEADER_LBA;
+    u64 hlba=backup?backup_header_lba:PRIMARY_HEADER_LBA;
+    u64 elba=backup?backup_entries_lba:PRIMARY_ENTRIES_LBA;
+    u64 bak=backup?PRIMARY_HEADER_LBA:backup_header_lba;
     if (read_exact(fd,g->header,SS,hlba*SS)<0) die("Cannot read GPT header",27);
     validate_header(g->header,hlba,bak,elba);
     if (read_exact(fd,g->table,GPT_TABLE_BYTES,elba*SS)<0) die("Cannot read GPT entries",28);
@@ -178,11 +186,27 @@ static void load_copy(int fd, struct gptcopy *g, int backup) {
     if (!g->layout) die("Unknown rodin GPT layout",30);
 }
 
+/* Place userdata/flashinfo at the tail of the detected disk.
+ * 256 GiB: userdata end 64567287, flashinfo 64567288..64571383
+ * 512 GiB: userdata end 129148919, flashinfo 129148920..129153015 */
+static void select_disk_geometry(u64 lbas) {
+    u64 flashinfo_s, flashinfo_e;
+    backup_header_lba=lbas-1;
+    backup_entries_lba=lbas-8;
+    flashinfo_e=lbas-9;
+    flashinfo_s=flashinfo_e-FLASHINFO_LBAS+1;
+    parts[9].stock_e=flashinfo_s-1;  parts[9].dev_e=flashinfo_s-1;
+    parts[10].stock_s=flashinfo_s;   parts[10].dev_s=flashinfo_s;
+    parts[10].stock_e=flashinfo_e;   parts[10].dev_e=flashinfo_e;
+}
+
 static int open_disk(void) {
     int fd=(int)xopen("/dev/block/sdc",O_RDWR);
     if (fd<0) die("Cannot open /dev/block/sdc",10);
     s64 sz=xlseek(fd,0,SEEK_END);
-    if (sz!=(s64)DISK_BYTES) die("Unexpected /dev/block/sdc size",11);
+    if (sz==(s64)DISK_BYTES_256G) select_disk_geometry(DISK_LBAS_256G);
+    else if (sz==(s64)DISK_BYTES_512G) select_disk_geometry(DISK_LBAS_512G);
+    else die("Unexpected /dev/block/sdc size",11);
     return fd;
 }
 
@@ -215,8 +239,8 @@ static void apply_target(int target) {
     patch_header(b.header,b.table);
     patch_header(p.header,p.table);
 
-    if (write_exact(fd,b.table,GPT_TABLE_BYTES,BACKUP_ENTRIES_LBA*SS)<0) die("Cannot write backup GPT entries",40);
-    if (write_exact(fd,b.header,SS,BACKUP_HEADER_LBA*SS)<0) die("Cannot write backup GPT header",41);
+    if (write_exact(fd,b.table,GPT_TABLE_BYTES,backup_entries_lba*SS)<0) die("Cannot write backup GPT entries",40);
+    if (write_exact(fd,b.header,SS,backup_header_lba*SS)<0) die("Cannot write backup GPT header",41);
     if (xfsync(fd)<0) die("fsync failed after backup GPT",42);
 
     if (write_exact(fd,p.table,GPT_TABLE_BYTES,PRIMARY_ENTRIES_LBA*SS)<0) die("Cannot write primary GPT entries",43);
